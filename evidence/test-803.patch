@@ -1,0 +1,57 @@
+diff --git a/clients/windows/src/win/monitor.rs b/clients/windows/src/win/monitor.rs
+index 7c08e61..c907d2f 100644
+--- a/clients/windows/src/win/monitor.rs
++++ b/clients/windows/src/win/monitor.rs
+@@ -163,3 +163,52 @@ impl Drop for Monitor {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use freefall_client_core::safety::{Decision, InputArbiter};
++
++    static TEST_LOCK: Mutex<()> = Mutex::new(());
++
++    fn desktop_tests_enabled() -> bool {
++        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
++            eprintln!("skipped: set FREEFALL_WINDOWS_E2E=1 on a Windows desktop you can give to the test");
++            return false;
++        }
++        true
++    }
++
++    #[test]
++    fn unexpected_quit_fails_safe() {
++        if !desktop_tests_enabled() {
++            return;
++        }
++        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        let monitor = Monitor::start().unwrap();
++        // Simulate an unexpected WM_QUIT ending the hook message loop while the
++        // session is still alive: Esc twice can no longer be seen, so drain()
++        // must fail safe with KillAll.
++        // SAFETY: posts WM_QUIT to our own live hook thread.
++        unsafe {
++            PostThreadMessageW(monitor.thread, WM_QUIT, WPARAM(0), LPARAM(0)).unwrap();
++        }
++        let deadline = Instant::now() + Duration::from_secs(2);
++        let mut arbiter = InputArbiter::new();
++        let mut killed = false;
++        while Instant::now() < deadline {
++            let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| arbiter.observe(e, false)).collect();
++            if decisions.contains(&Decision::KillAll) {
++                killed = true;
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        assert!(killed, "unexpected WM_QUIT must trigger fail-safe KillAll");
++        assert_eq!(
++            user_input_count(),
++            u64::MAX,
++            "unexpected WM_QUIT must stop drive typing via user_input_count"
++        );
++    }
++}

@@ -1,0 +1,35 @@
+diff --git a/clients/core/src/transport.rs b/clients/core/src/transport.rs
+index ef37b27..c3226d9 100644
+--- a/clients/core/src/transport.rs
++++ b/clients/core/src/transport.rs
+@@ -361,6 +361,30 @@ impl Transport for MemTransport {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn localhost_connects_to_ipv4_only_brain() {
++        use std::net::TcpListener;
++
++        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let url = format!("ws://localhost:{port}/v1/session");
++        if !("localhost", port).to_socket_addrs().unwrap().any(|a| a.is_ipv4()) {
++            return;
++        }
++        let server = std::thread::spawn(move || {
++            let (stream, _) = listener.accept().unwrap();
++            let mut ws = tungstenite::accept(stream).unwrap();
++            ws.send(Message::text("ok")).unwrap();
++            let _ = ws.close(None);
++        });
++        let mut client = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
++        assert_eq!(
++            client.recv(Duration::from_secs(2)).unwrap(),
++            Some(Incoming::Text("ok".into()))
++        );
++        server.join().unwrap();
++    }
++
+     #[test]
+     fn only_loopback_brains() {
+         assert!(loopback_addr("ws://127.0.0.1:8765/v1/session").is_ok());
